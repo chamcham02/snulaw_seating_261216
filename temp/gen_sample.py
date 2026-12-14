@@ -1,11 +1,13 @@
 """
 테스트용 input_data.csv 샘플 생성기
 
-seatlist.csv의 열람실별 open 좌석 수와 config.yaml의 학년→좌석타입 매핑을
-기반으로, 실제 신청 패턴과 유사한 분포의 샘플 데이터를 생성합니다.
+seatlist.csv의 열람실별 open 좌석 수를 가중치로 삼아 1~3지망을 중복 없이 고르고,
+config.yaml의 input_columns 문항명을 첫 행으로 하는, 구글 설문 응답 시트와 같은 형식의 CSV를 만듭니다.
+4번 문항(짐 보관 전용 여부)은 LUGGAGE_ONLY_RATIO 비율로 '예'를 넣습니다.
 
-사용법: python temp/gen_sample.py
+사용법: python temp/gen_sample.py [인원수]   (기본: DEFAULT_COUNT명)
 출력:   input/input_data.csv
+주의:   기존 input/input_data.csv를 덮어씁니다. 실제 응답 파일을 넣어둔 상태라면 먼저 옮겨두세요.
 """
 
 import csv
@@ -16,16 +18,13 @@ import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from config import load_config
+from config import load_config  # noqa: E402
 
-# 학년별 인원수
-GRADE_COUNTS = {
-    "1학년": 150,
-    "2학년": 162,
-    "3학년": 150,
-    "졸업생": 11,
-    "수료생": 1,
-}
+# 좌석(170석)에 가깝게 잡아 2·3지망 및 잔여석 배정 단계까지 시험되도록 함
+DEFAULT_COUNT = 160
+
+# 짐 보관 전용 '예' 응답 비율
+LUGGAGE_ONLY_RATIO = 0.25
 
 # 한글 성 (상위 빈도순)
 LAST_NAMES = list(
@@ -58,45 +57,15 @@ def random_email():
 
 
 def load_room_weights(config):
-    """
-    seatlist.csv에서 열람실별 open 좌석 수를 집계하고,
-    학년(grade)별 신청 가중치를 계산합니다.
-
-    가중치 로직:
-      - 해당 학년의 preferred seat_type과 일치하는 좌석이 있는 열람실 → 해당 좌석 수 가중치
-      - 일치하지 않는 좌석도 있지만 낮은 가중치 (0.3배)
-      - 결과적으로 좌석이 많은 열람실일수록, 그리고 자기 학년 좌석이 많을수록 더 많이 신청
-
-    Returns: { grade: [room별 가중치 리스트] }  (valid_rooms 순서)
-    """
-    paths = config['paths']
-    valid_rooms = config['valid_rooms']
-    grade_map = config['grade_to_seat_type']
-
-    # 열람실별, 좌석타입별 open 좌석 수 집계
-    room_type_counts = defaultdict(lambda: defaultdict(int))  # room → seat_type → count
-    with open(paths['input_seats'], mode='rt', encoding='UTF-8') as f:
+    """seatlist.csv에서 열람실별 open 좌석 수를 집계해 valid_rooms 순서의 가중치 리스트로 반환합니다."""
+    counts = defaultdict(int)
+    with open(config['paths']['input_seats'], mode='rt', encoding='utf-8-sig') as f:
         reader = csv.reader(f)
         next(reader)
         for row in reader:
-            if len(row) >= 4 and row[3] == 'open':
-                seat_type, room = row[0], row[1]
-                room_type_counts[room][seat_type] += 1
-
-    # 학년별 가중치 계산
-    weights_by_grade = {}
-    for grade in GRADE_COUNTS:
-        preferred_type = grade_map.get(grade, grade)
-        w = []
-        for room in valid_rooms:
-            counts = room_type_counts.get(room, {})
-            matched = counts.get(preferred_type, 0)
-            other = sum(c for t, c in counts.items() if t != preferred_type)
-            # 매칭 좌석은 풀 가중치, 비매칭은 0.3배
-            w.append(matched + other * 0.3)
-        weights_by_grade[grade] = w
-
-    return weights_by_grade
+            if len(row) >= 3 and row[2].strip() == 'open':
+                counts[row[0].strip()] += 1
+    return [counts.get(room, 0) for room in config['valid_rooms']]
 
 
 def pick_preferences(rooms, weights):
@@ -119,59 +88,46 @@ def pick_preferences(rooms, weights):
 
 def main():
     random.seed(42)
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_COUNT
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    base_dir = os.path.normpath(os.path.join(script_dir, ".."))
+    os.chdir(base_dir)  # config.yaml의 상대 경로 기준
 
     config = load_config()
     valid_rooms = config['valid_rooms']
-    weights_by_grade = load_room_weights(config)
+    columns = config['input_columns']
+    weights = load_room_weights(config)
+    luggage_yes, luggage_no = config['valid_luggage_answers'][0], config['valid_luggage_answers'][1]
 
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    output_path = os.path.join(script_dir, "..", "input", "input_data.csv")
-    output_path = os.path.normpath(output_path)
+    output_path = os.path.normpath(config['paths']['input_students'])
 
-    header = (
-        "타임스탬프,"
-        "이메일 주소,"
-        "1. 본인의 성명을 입력해주십시오.,"
-        "2. 본인의 학번을 입력해 주십시오,"
-        "3. 본인의 학년 또는 지위를 선택해 주십시오.,"
-        "4. 1지망~3지망 지정좌석을 각각 선택해 주십시오. [1지망],"
-        "4. 1지망~3지망 지정좌석을 각각 선택해 주십시오. [2지망],"
-        "4. 1지망~3지망 지정좌석을 각각 선택해 주십시오. [3지망]"
-    )
+    # 실제 구글 설문 응답 시트와 같은 열 순서
+    field_order = ['timestamp', 'email', 'name', 'student_id', 'pref1', 'pref2', 'pref3', 'luggage_only']
+    header = [columns[f] for f in field_order]
 
     timestamp = "1/11/2000 12:00"
-    student_id_counter = 11111
-
     rows = []
-    for grade, count in GRADE_COUNTS.items():
-        weights = weights_by_grade[grade]
-        for _ in range(count):
-            name = random_name()
-            email = random_email()
-            sid = f"2000-{student_id_counter:05d}"
-            student_id_counter += 1
-            prefs = pick_preferences(valid_rooms, weights)
-            rows.append(f"{timestamp},{email},{name},{sid},{grade},{prefs[0]},{prefs[1]},{prefs[2]}")
-
-    # 셔플 (학년별로 뭉치지 않도록)
-    random.shuffle(rows)
+    for i in range(count):
+        prefs = pick_preferences(valid_rooms, weights)
+        luggage = luggage_yes if random.random() < LUGGAGE_ONLY_RATIO else luggage_no
+        sid = f"2000-{11111 + i:05d}"
+        rows.append([timestamp, random_email(), random_name(), sid] + prefs + [luggage])
 
     with open(output_path, mode='wt', encoding='UTF-8', newline='') as f:
-        f.write(header + "\n")
-        for row in rows:
-            f.write(row + "\n")
+        writer = csv.writer(f, lineterminator='\n')
+        writer.writerow(header)
+        writer.writerows(rows)
 
     print(f"[+] {len(rows)}명 샘플 생성 완료: {output_path}")
+    print(f"    짐 보관 전용 '{luggage_yes}': {sum(1 for r in rows if r[-1] == luggage_yes)}명")
 
     # 가중치 확인용 출력
-    print("\n[*] 열람실별 가중치:")
-    for grade in GRADE_COUNTS:
-        w = weights_by_grade[grade]
-        total = sum(w)
-        print(f"  {grade}:")
-        for i, room in enumerate(valid_rooms):
-            pct = w[i] / total * 100 if total > 0 else 0
-            print(f"    {room}: {w[i]:.1f} ({pct:.1f}%)")
+    total = sum(weights)
+    print("\n[*] 열람실별 가중치 (open 좌석 수):")
+    for room, w in zip(valid_rooms, weights):
+        pct = w / total * 100 if total > 0 else 0
+        print(f"    {room}: {w} ({pct:.1f}%)")
 
 
 if __name__ == "__main__":
