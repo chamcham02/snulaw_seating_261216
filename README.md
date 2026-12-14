@@ -34,8 +34,13 @@
 열은 위치가 아니라 문항명으로 찾으므로 순서가 바뀌어도 괜찮습니다. 문항 문구가 바뀌면 `config.yaml`의 `input_columns`도 함께 고쳐야 하며, 다르면 실행 시 어떤 문항이 없는지 알려주고 중단합니다.
 
 ## Requirement
-- Python 3
-- `pip install -r requirements.txt`
+- Python 3.8 이상
+- 패키지 설치 (저장소 폴더에서, 가상환경 권장. `.venv/`는 git에서 제외되어 있음)
+  ```bash
+  python3 -m venv .venv
+  source .venv/bin/activate          # Windows: .venv\Scripts\activate
+  pip install -r requirements.txt
+  ```
 
 ## 사용 방법
 

@@ -1,2 +1,4 @@
 input/compare.csv
 input/input_data1.csv
+__pycache__/
+.venv/
