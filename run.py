@@ -3,7 +3,7 @@ import argparse
 
 import check_input
 import seat
-import locker
+import result
 from config import load_config
 
 
@@ -30,7 +30,7 @@ if __name__ == "__main__":
     # 입력값 해시 출력
     print_file_hash("입력값", paths['input_students'])
 
-    # 입력 데이터 검증
+    # 입력 데이터 검증 (문제가 있으면 여기서 중단)
     check_input.main(config)
 
     # 좌석 배정
@@ -43,11 +43,11 @@ if __name__ == "__main__":
             paths['output_unmatched_seats'],
             expected=args.expected)
 
-    # 사물함 배정
-    locker.main(mode=mode)
+    # 최종 결과 파일 생성 (사물함 배정 없음)
+    result.main(mode=mode)
 
     # 불변 검증용 입력값 해시 재출력
     print_file_hash("입력값", paths['input_students'])
 
     # 출력값 해시 출력
-    print_file_hash("출력값", paths['output_locker_result'])
+    print_file_hash("출력값", paths['output_final_result'])
